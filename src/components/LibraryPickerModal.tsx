@@ -8,7 +8,8 @@ import type { SharedExercise } from "@/lib/types";
 import { ListSkeleton } from "@/components/Skeleton";
 import { DifficultyBadge, TopicBadge } from "@/components/DifficultyBadge";
 import { DIFFICULTIES } from "@/lib/difficulty";
-import { useLibrarySearch } from "@/lib/library";
+import { useLibrarySearch, loadPrivateTests } from "@/lib/library";
+import { getErrorMessage } from "@/lib/errors";
 import { BookOpen, X, Check } from "lucide-react";
 
 export default function LibraryPickerModal({
@@ -53,7 +54,15 @@ export default function LibraryPickerModal({
   const filtered = items;
 
   const pick = async (ex: SharedExercise) => {
-    onPick(ex);
+    let full = ex;
+    try {
+      // Bring the teacher-only part (hidden tests, checkers, function tests) along with the public tests.
+      const priv = await loadPrivateTests(ex);
+      if (priv.length) full = { ...ex, test_cases: [...(ex.test_cases || []), ...priv] };
+    } catch (e) {
+      return toast("تست‌های مخفی این تمرین بارگذاری نشد: " + getErrorMessage(e), "err");
+    }
+    onPick(full);
     // Teachers can't UPDATE library rows directly any more; a small DB function bumps the counter.
     supabase.rpc("bump_shared_exercise_use", { p_id: ex.id }).then(() => undefined);
     toast("از کتابخانه بارگذاری شد", "ok");
@@ -148,7 +157,7 @@ export default function LibraryPickerModal({
                   </div>
                   {ex.description && <div className="text-xs text-muted line-clamp-2 mt-0.5">{ex.description}</div>}
                   <div className="flex items-center gap-2 mt-1.5 text-[11px] text-muted">
-                    <span className="px-1.5 py-0.5 bg-slate-100 rounded">{(ex.test_cases || []).length} تست</span>
+                    <span className="px-1.5 py-0.5 bg-slate-100 rounded">{((ex.test_cases || []).length + (ex.private_tests || 0)).toLocaleString("fa-IR")} تست</span>
                     <span className="px-1.5 py-0.5 bg-slate-100 rounded">{ex.use_count || 0} بار</span>
                     <span className="mr-auto">
                       {ex.created_by_name || "ناشناس"} · {fmtRelative(ex.created_at)}

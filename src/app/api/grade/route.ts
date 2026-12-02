@@ -34,14 +34,29 @@ function rateLimited(userId: string): boolean {
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
 
 function toGradeTest(t: TestCase, hidden: boolean): GradeTest {
+  const kind = t.kind === "checker" ? "checker" : t.kind === "function" ? "function" : "exact";
   return {
-    kind: t.kind === "checker" ? "checker" : "exact",
+    kind,
     input: String(t.input ?? ""),
     expected: String(t.expected ?? ""),
-    hidden: hidden || !!t.hidden,
+    // Function tests keep the teacher's own "hide details" choice; every private exact test is hidden.
+    hidden: kind === "function" ? !!t.hidden : hidden || !!t.hidden,
     random: t.random ? String(t.random) : undefined,
     checker: t.checker ? String(t.checker) : undefined,
     runs: t.runs ? Math.max(1, Math.min(20, Number(t.runs) || 5)) : undefined,
+    ...(kind === "function"
+      ? {
+          fn: String(t.fn ?? ""),
+          mode: t.mode === "inplace" ? ("inplace" as const) : ("return" as const),
+          compare: t.compare === "unordered" || t.compare === "approx" ? t.compare : ("exact" as const),
+          keep_input: t.keep_input !== false,
+          tol: t.tol ? Number(t.tol) || undefined : undefined,
+          cases: t.cases ? String(t.cases) : undefined,
+          generator: t.generator ? String(t.generator) : undefined,
+          solution: t.solution ? String(t.solution) : undefined,
+          gen_count: t.gen_count ? Math.max(1, Math.min(100, Number(t.gen_count) || 20)) : undefined,
+        }
+      : {}),
   };
 }
 
@@ -129,8 +144,8 @@ export async function POST(req: NextRequest) {
     hidden: r.hidden || undefined,
     kind: r.kind,
     message: r.message || undefined,
-    runs: r.kind === "checker" ? r.runs : undefined,
-    runs_passed: r.kind === "checker" ? r.runs_passed : undefined,
+    runs: r.kind !== "exact" ? r.runs : undefined,
+    runs_passed: r.kind !== "exact" ? r.runs_passed : undefined,
   }));
   const payload = {
     exercise_id: exerciseId,

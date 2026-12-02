@@ -3,9 +3,18 @@
 // only ever see the first 1000 exercises).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import type { SharedExercise } from "@/lib/types";
+import type { SharedExercise, TestCase } from "@/lib/types";
 
 export const LIBRARY_PAGE_SIZE = 50;
+
+/** The teacher-only part of a library exercise (hidden tests, checkers, function tests incl. the reference solution). */
+export async function loadPrivateTests(ex: SharedExercise): Promise<TestCase[]> {
+  if (!ex.private_tests) return [];
+  const { data, error } = await supabase.from("shared_exercise_graders").select("tests").eq("shared_id", ex.id).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("بخش مخفیِ این تمرین توی کتابخانه پیدا نشد (ناقص ذخیره شده)");
+  return (data.tests as TestCase[]) || [];
+}
 
 export interface LibraryQuery {
   q?: string;

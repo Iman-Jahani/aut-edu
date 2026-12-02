@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/components/ToastProvider";
 import type { Exercise, ExerciseSet, TestCase } from "@/lib/types";
-import { Pencil, FileText, BookOpen, X, CalendarClock, EyeOff, Dices } from "lucide-react";
+import { Pencil, FileText, BookOpen, X, CalendarClock, EyeOff, Dices, ListChecks } from "lucide-react";
 import { toLocalInput, fromLocalInput } from "@/lib/schedule";
 import RichTextHint from "@/components/RichTextHint";
 import { getErrorMessage } from "@/lib/errors";
@@ -24,8 +24,27 @@ def check_all(ctxs):
     assert len({c.stdout for c in ctxs}) > 1, "خروجی توی همه‌ی اجراها یکسانه؛ مقدار رو ثابت ننویس"
 `;
 
+const FUNCTION_CASES_EXAMPLE = `# هر خط: آرگومان‌ها => خروجی (به‌صورت Python)؛ چند آرگومان با کاما جدا می‌شن
+[0, 1, 0, 3, 12] => [1, 3, 12, 0, 0]
+[] => []
+[0, 0] => [0, 0]
+[5] => [5]`;
+
+const FUNCTION_GENERATOR_EXAMPLE = `def generate(rng):
+    # rng یک random.Random با seed ثابته؛ تاپلِ آرگومان‌ها رو برگردون (طول لیست هر چیزی می‌تونه باشه)
+    n = rng.randint(0, 15)
+    return ([rng.choice([0, 0, 1, 2, 3, 9]) for _ in range(n)],)
+`;
+
+const FUNCTION_SOLUTION_EXAMPLE = `def solve(nums):
+    return [x for x in nums if x != 0] + [0] * nums.count(0)
+`;
+
+/** Everything except a plain, visible exact test lives in the teacher-only table. */
+const isPrivateTest = (tc: TestCase) => tc.kind === "checker" || tc.kind === "function" || !!tc.hidden;
+
 function normalizeTest(t: TestCase): TestCase {
-  return { ...t, input: t.input || "", expected: t.expected || "", kind: t.kind === "checker" ? "checker" : "exact" };
+  return { ...t, input: t.input || "", expected: t.expected || "", kind: t.kind === "checker" ? "checker" : t.kind === "function" ? "function" : "exact" };
 }
 
 export default function ExerciseFormModal({
@@ -44,7 +63,7 @@ export default function ExerciseFormModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { displayName } = useAuth();
+  const { user, displayName } = useAuth();
   const toast = useToast();
   const [title, setTitle] = useState(exercise?.title || template?.title || "");
   const [description, setDescription] = useState(exercise?.description || template?.description || "");
@@ -86,7 +105,7 @@ export default function ExerciseFormModal({
       .then(({ data, error }) => {
         if (!alive) return;
         if (error) return toast("تست‌های مخفی بارگذاری نشد: " + error.message, "err");
-        const priv = ((data?.tests as TestCase[] | null) || []).map((t) => ({ ...normalizeTest(t), hidden: t.kind === "checker" ? undefined : true }));
+        const priv = ((data?.tests as TestCase[] | null) || []).map((t) => ({ ...normalizeTest(t), hidden: t.kind === "checker" ? undefined : t.kind === "function" ? t.hidden : true }));
         setTests((prev) => (prev.length || priv.length ? [...prev, ...priv] : [{ input: "", expected: "", kind: "exact" }]));
         setPrivLoaded(true);
       });
@@ -107,22 +126,61 @@ export default function ExerciseFormModal({
     if (!t) return toast("عنوان رو وارد کن", "err");
     if (!privLoaded) return toast("صبر کن تا تست‌های مخفی بارگذاری بشه", "err");
     for (const [i, tc] of tests.entries()) {
+      if (tc.kind === "function") {
+        if (!/^[A-Za-z_]\w*$/.test((tc.fn || "").trim())) return toast(`تست ${i + 1}: نام تابع رو درست وارد کن (مثلاً move_zeros)`, "err");
+        const hasGen = !!(tc.generator || "").trim() || !!(tc.solution || "").trim();
+        if (hasGen && !(/def\s+generate\s*\(/.test(tc.generator || "") && /def\s+solve\s*\(/.test(tc.solution || ""))) return toast(`تست ${i + 1}: برای تولید خودکار هم def generate(rng) و هم def solve(*args) لازمه`, "err");
+      }
       if (tc.kind === "checker" && !/def\s+check(_all)?\s*\(/.test(tc.checker || "")) return toast(`تست ${i + 1}: چک‌کننده باید تابع check(ctx) رو تعریف کنه`, "err");
     }
-    const isUsable = (tc: TestCase) => (tc.kind === "checker" ? !!(tc.checker || "").trim() : (tc.expected || "").trim() !== "");
+    const hasCases = (tc: TestCase) => (tc.cases || "").split("\n").some((l) => l.trim() && !l.trim().startsWith("#"));
+    const isUsable = (tc: TestCase) =>
+      tc.kind === "checker"
+        ? !!(tc.checker || "").trim()
+        : tc.kind === "function"
+        ? !!(tc.fn || "").trim() && (hasCases(tc) || !!(tc.generator || "").trim())
+        : (tc.expected || "").trim() !== "";
     const usable = tests.filter(isUsable);
     if (usable.length === 0) return toast("حداقل یه تست با خروجی (یا چک‌کننده) لازمه", "err");
     // Public tests keep the old shape in exercises.test_cases (students and the library see these);
     // hidden tests and checkers go to exercise_graders (teacher-only, read by the grading server).
     const toStored = (tc: TestCase): TestCase =>
-      tc.kind === "checker"
+      tc.kind === "function"
+        ? {
+            kind: "function",
+            input: "",
+            expected: "",
+            fn: (tc.fn || "").trim(),
+            mode: tc.mode === "inplace" ? "inplace" : "return",
+            compare: tc.compare === "unordered" || tc.compare === "approx" ? tc.compare : "exact",
+            ...(tc.mode !== "inplace" && tc.keep_input === false ? { keep_input: false } : {}),
+            ...(tc.compare === "approx" && tc.tol ? { tol: Number(tc.tol) } : {}),
+            ...(tc.hidden ? { hidden: true } : {}),
+            ...((tc.cases || "").trim() ? { cases: tc.cases!.trim() } : {}),
+            ...((tc.generator || "").trim() ? { generator: tc.generator!.trim(), solution: (tc.solution || "").trim(), gen_count: Math.max(1, Math.min(100, Number(tc.gen_count) || 20)) } : {}),
+          }
+        : tc.kind === "checker"
         ? { kind: "checker", input: tc.input || "", expected: "", checker: tc.checker || "", runs: Math.max(1, Math.min(20, Number(tc.runs) || 5)), ...(tc.random?.trim() ? { random: tc.random.trim() } : {}) }
         : { input: tc.input || "", expected: tc.expected || "", ...(tc.hidden ? { hidden: true } : {}), ...(tc.random?.trim() ? { random: tc.random.trim() } : {}) };
-    const cleanTests = usable.filter((tc) => tc.kind !== "checker" && !tc.hidden).map(toStored);
-    const privateTests = usable.filter((tc) => tc.kind === "checker" || tc.hidden).map(toStored);
-    if (addToLibrary && cleanTests.length === 0) return toast("برای کتابخانه حداقل یه تست عمومی (غیرمخفی) لازمه", "err");
+    const cleanTests = usable.filter((tc) => !isPrivateTest(tc)).map(toStored);
+    const privateTests = usable.filter(isPrivateTest).map(toStored);
     // Only send the new column when it's used, so databases without the migration keep working.
     const privCol = privateTests.length || exercise?.private_tests ? { private_tests: privateTests.length } : {};
+    // Library: public tests go to shared_exercises (world-readable); the private part (hidden tests, checkers, function
+    // tests with the reference solution) goes to shared_exercise_graders, which only teachers can read.
+    const shareToLibrary = async (): Promise<string> => {
+      const { data: lib, error: libErr } = await supabase
+        .from("shared_exercises")
+        .insert({ title: t, description, hint, test_cases: cleanTests, ...(privateTests.length ? { private_tests: privateTests.length } : {}), ...meta, created_by_name: displayName })
+        .select()
+        .single();
+      if (libErr) throw libErr;
+      if (privateTests.length) {
+        const { error: gErr } = await supabase.from("shared_exercise_graders").insert({ shared_id: lib.id, tests: privateTests, created_by: user?.id });
+        if (gErr) throw new Error("تمرین به کتابخانه اضافه شد ولی بخش مخفیش ذخیره نشد؛ به ادمین بگو این مورد رو از کتابخانه حذف کنه. (" + getErrorMessage(gErr) + ")");
+      }
+      return lib.id as string;
+    };
     const saveGraders = async (exerciseId: string) => {
       if (privateTests.length) {
         const { error } = await supabase.from("exercise_graders").upsert({ exercise_id: exerciseId, class_id: classId, tests: privateTests, updated_at: new Date().toISOString() }, { onConflict: "exercise_id" });
@@ -163,13 +221,8 @@ export default function ExerciseFormModal({
         await saveGraders(exercise.id);
         if (addToLibrary && !exercise.shared_exercise_id) {
           // Adding is allowed; editing an existing library record is admin-only.
-          const { data: lib, error: libErr } = await supabase
-            .from("shared_exercises")
-            .insert({ title: t, description, hint, test_cases: cleanTests, ...meta, created_by_name: displayName })
-            .select()
-            .single();
-          if (libErr) throw libErr;
-          if (lib) await supabase.from("exercises").update({ shared_exercise_id: lib.id }).eq("id", exercise.id);
+          const libId = await shareToLibrary();
+          await supabase.from("exercises").update({ shared_exercise_id: libId }).eq("id", exercise.id);
           toast("ویرایش شد + به کتابخانه اضافه شد", "ok");
         } else {
           toast("تمرین ویرایش شد", "ok");
@@ -181,15 +234,18 @@ export default function ExerciseFormModal({
           .select()
           .single();
         if (error) throw error;
-        if (newEx) await saveGraders(newEx.id);
+        if (newEx) {
+          try {
+            await saveGraders(newEx.id);
+          } catch (gErr) {
+            // A new question must never exist without its hidden tests.
+            await supabase.from("exercises").delete().eq("id", newEx.id);
+            throw gErr;
+          }
+        }
         if (addToLibrary) {
-          const { data: lib, error: libErr } = await supabase
-            .from("shared_exercises")
-            .insert({ title: t, description, hint, test_cases: cleanTests, ...meta, created_by_name: displayName })
-            .select()
-            .single();
-          if (libErr) throw libErr;
-          if (lib && newEx) await supabase.from("exercises").update({ shared_exercise_id: lib.id }).eq("id", newEx.id);
+          const libId = await shareToLibrary();
+          if (newEx) await supabase.from("exercises").update({ shared_exercise_id: libId }).eq("id", newEx.id);
           toast("ساخته شد + به کتابخانه اضافه شد", "ok");
         } else {
           toast("تمرین ساخته شد", "ok");
@@ -264,7 +320,7 @@ export default function ExerciseFormModal({
                 <div className="flex flex-wrap justify-between items-center gap-2">
                   <span className="text-xs font-bold flex items-center gap-1.5">
                     تست {i + 1}
-                    {(isChecker || tc.hidden) && (
+                    {(isPrivateTest(tc)) && (
                       <span className="flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-muted">
                         <EyeOff size={10} /> مخفی
                       </span>
@@ -272,15 +328,16 @@ export default function ExerciseFormModal({
                   </span>
                   <div className="flex items-center gap-3">
                     <select
-                      value={isChecker ? "checker" : "exact"}
-                      onChange={(e) => updateTest(i, { kind: e.target.value as "exact" | "checker", runs: e.target.value === "checker" ? tc.runs || 5 : tc.runs })}
+                      value={tc.kind === "function" ? "function" : isChecker ? "checker" : "exact"}
+                      onChange={(e) => updateTest(i, { kind: e.target.value as "exact" | "checker" | "function", runs: e.target.value === "checker" ? tc.runs || 5 : tc.runs, ...(e.target.value === "function" ? { mode: tc.mode || "return", compare: tc.compare || "exact" } : {}) })}
                       className="text-[11px] border border-line rounded-lg px-2 py-1 bg-white outline-none"
                     >
                       <option value="exact">خروجی دقیق</option>
+                      <option value="function">تابع (لیست و داده‌ها)</option>
                       <option value="checker">شبیه‌سازی / random (چک‌کننده)</option>
                     </select>
                     {!isChecker && (
-                      <label className="flex items-center gap-1 text-[11px] cursor-pointer" title="ورودی و خروجی این تست به دانشجو نشون داده نمی‌شه">
+                      <label className="flex items-center gap-1 text-[11px] cursor-pointer" title={tc.kind === "function" ? "ورودی و خروجی حالت‌هایی که اشتباه شدن به دانشجو نشون داده نمی‌شه" : "ورودی و خروجی این تست به دانشجو نشون داده نمی‌شه"}>
                         <input type="checkbox" checked={!!tc.hidden} onChange={(e) => updateTest(i, { hidden: e.target.checked })} /> مخفی
                       </label>
                     )}
@@ -292,6 +349,7 @@ export default function ExerciseFormModal({
                   </div>
                 </div>
 
+                {tc.kind !== "function" && (
                 <div className={isChecker ? "" : "grid grid-cols-2 gap-2"}>
                   <div>
                     <label className="text-[11px] text-muted block mb-1">ورودی (stdin){isChecker ? " — اختیاری" : ""}</label>
@@ -316,6 +374,105 @@ export default function ExerciseFormModal({
                     </div>
                   )}
                 </div>
+
+                )}
+
+                {tc.kind === "function" && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-end gap-2.5 text-[11px]">
+                      <div>
+                        <label className="text-muted block mb-1">نام تابع</label>
+                        <input
+                          value={tc.fn || ""}
+                          onChange={(e) => updateTest(i, { fn: e.target.value })}
+                          placeholder="move_zeros"
+                          className="w-40 border border-line rounded-lg px-2 py-1.5 text-xs font-mono outline-none focus:border-primary"
+                          dir="ltr"
+                          spellCheck={false}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-muted block mb-1">خروجی از کجا بررسی بشه؟</label>
+                        <select value={tc.mode || "return"} onChange={(e) => updateTest(i, { mode: e.target.value as "return" | "inplace" })} className="border border-line rounded-lg px-2 py-1.5 text-xs bg-white outline-none">
+                          <option value="return">مقدارِ return شده</option>
+                          <option value="inplace">تغییر درجا (آرگومان اول بعد از اجرا)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-muted block mb-1">روش مقایسه</label>
+                        <select value={tc.compare || "exact"} onChange={(e) => updateTest(i, { compare: e.target.value as "exact" | "unordered" | "approx" })} className="border border-line rounded-lg px-2 py-1.5 text-xs bg-white outline-none">
+                          <option value="exact">دقیق (با ترتیب و نوع)</option>
+                          <option value="unordered">بدون توجه به ترتیب</option>
+                          <option value="approx">عددی با تلورانس</option>
+                        </select>
+                      </div>
+                      {tc.compare === "approx" && (
+                        <div>
+                          <label className="text-muted block mb-1">تلورانس</label>
+                          <input type="number" step="any" value={tc.tol ?? 0.000001} onChange={(e) => updateTest(i, { tol: Number(e.target.value) })} className="w-24 border border-line rounded-lg px-2 py-1.5 text-xs outline-none focus:border-primary" dir="ltr" />
+                        </div>
+                      )}
+                      {(tc.mode || "return") === "return" && (
+                        <label className="flex items-center gap-1 pb-1.5 cursor-pointer" title="اگه تابع لیست ورودی رو تغییر بده رد می‌شه">
+                          <input type="checkbox" checked={tc.keep_input !== false} onChange={(e) => updateTest(i, { keep_input: e.target.checked })} /> ورودی نباید تغییر کنه
+                        </label>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] text-muted">
+                          حالت‌ها — هر خط: <code dir="ltr">آرگومان‌ها =&gt; خروجی</code>
+                        </label>
+                        <button type="button" onClick={() => updateTest(i, { cases: FUNCTION_CASES_EXAMPLE })} className="text-[11px] font-bold text-primary">
+                          درج نمونه
+                        </button>
+                      </div>
+                      <textarea
+                        value={tc.cases || ""}
+                        onChange={(e) => updateTest(i, { cases: e.target.value })}
+                        rows={5}
+                        spellCheck={false}
+                        placeholder={"[3, 0, 1] => [3, 1, 0]\n[] => []\n[1, 2], 'x' => [1, 2, 'x']"}
+                        className="w-full border border-line rounded-lg px-2 py-1.5 text-xs font-mono outline-none focus:border-primary resize-y"
+                        dir="ltr"
+                      />
+                      <p className="text-[11px] text-muted mt-1 leading-5">
+                        مقدارها به شکل Python نوشته می‌شن: عدد، رشته، لیست، تاپل، دیکشنری، مجموعه (<code dir="ltr">{"{1, 2}"}</code>)، <code dir="ltr">None</code>، <code dir="ltr">True</code>. لیست خالی، تک‌عضوی و تکراری رو یادت نره. خط‌هایی که با # شروع بشن نادیده گرفته می‌شن.
+                      </p>
+                    </div>
+
+                    <details className="text-[11px]" open={!!(tc.generator || "").trim()}>
+                      <summary className="cursor-pointer text-muted flex items-center gap-1 w-fit">
+                        <ListChecks size={12} /> تولید خودکار حالت‌ها با طول‌های مختلف <span>(اختیاری، پیشنهاد می‌شه)</span>
+                      </summary>
+                      <div className="mt-2 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <label className="text-muted">تعداد حالت‌های تولیدی</label>
+                          <input type="number" min={1} max={100} value={tc.gen_count ?? 20} onChange={(e) => updateTest(i, { gen_count: Number(e.target.value) })} className="w-16 border border-line rounded-lg px-2 py-1 text-xs outline-none focus:border-primary" dir="ltr" />
+                          <button type="button" onClick={() => updateTest(i, { generator: FUNCTION_GENERATOR_EXAMPLE, solution: FUNCTION_SOLUTION_EXAMPLE })} className="mr-auto text-[11px] font-bold text-primary">
+                            درج نمونه
+                          </button>
+                        </div>
+                        <div>
+                          <label className="text-muted block mb-1">
+                            <code dir="ltr">generate(rng)</code> — ورودی تصادفی می‌سازه و تاپل آرگومان‌ها رو برمی‌گردونه
+                          </label>
+                          <textarea value={tc.generator || ""} onChange={(e) => updateTest(i, { generator: e.target.value })} rows={5} spellCheck={false} placeholder={"def generate(rng):\n    ..."} className="w-full border border-line rounded-lg px-2 py-1.5 text-xs font-mono outline-none focus:border-primary resize-y" dir="ltr" />
+                        </div>
+                        <div>
+                          <label className="text-muted block mb-1">
+                            <code dir="ltr">solve(*args)</code> — راه‌حل خودت؛ جواب درست از روی همین حساب می‌شه
+                          </label>
+                          <textarea value={tc.solution || ""} onChange={(e) => updateTest(i, { solution: e.target.value })} rows={4} spellCheck={false} placeholder={"def solve(nums):\n    ..."} className="w-full border border-line rounded-lg px-2 py-1.5 text-xs font-mono outline-none focus:border-primary resize-y" dir="ltr" />
+                        </div>
+                        <p className="text-muted leading-5">
+                          seed ثابته، پس برای یک کد همیشه همون حالت‌ها اجرا می‌شن. این بخش هیچ‌وقت به دانشجو یا کتابخانه نمی‌رسه. اگه حالت دستی و تولیدی هر دو باشن، هر دو اجرا می‌شن و تست فقط وقتی پاسه که همه‌ی حالت‌ها درست باشن. برای نمره‌ی جزئی، چند تست جدا بساز.
+                        </p>
+                      </div>
+                    </details>
+                  </div>
+                )}
 
                 {isChecker && (
                   <>
@@ -357,6 +514,7 @@ export default function ExerciseFormModal({
                   </>
                 )}
 
+                {tc.kind !== "function" && (
                 <details className="text-[11px]" open={!!tc.random?.trim()}>
                   <summary className="cursor-pointer text-muted flex items-center gap-1 w-fit">
                     <Dices size={12} /> کنترل random این تست <span>(اختیاری)</span>
@@ -376,6 +534,7 @@ export default function ExerciseFormModal({
                     اگه برنامه بیشتر از تعداد مقدارها صدا بزنه، دانشجو پیغام روشن می‌گیره.
                   </p>
                 </details>
+                )}
               </div>
             );
           })}
@@ -429,9 +588,9 @@ export default function ExerciseFormModal({
               این تمرین رو به کتابخانه اشتراکی اضافه کن
             </label>
           )}
-          {tests.some((t) => t.kind === "checker" || t.hidden) && (
+          {tests.some(isPrivateTest) && (
             <p className="text-[11px] text-muted flex items-start gap-1.5">
-              <EyeOff size={12} className="shrink-0 mt-0.5" /> تست‌های مخفی و چک‌کننده‌ها فقط سمت سرور نگه‌داری می‌شن و به کتابخانه (که عمومیه) نمی‌رن.
+              <EyeOff size={12} className="shrink-0 mt-0.5" /> تست‌های مخفی، چک‌کننده‌ها و تست‌های تابعی به دانشجوها نشون داده نمی‌شن؛ اگه تمرین رو به کتابخانه هم اضافه کنی، این بخش فقط برای معلم‌های دیگه قابل‌دیدنه (نه دانشجوها).
             </p>
           )}
         </div>

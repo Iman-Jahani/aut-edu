@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def grade(code, tests, **extra):
     d = tempfile.mkdtemp()
     try:
-        for f in ("main.py", "runner.py"):
+        for f in ("main.py", "runner.py", "fnrunner.py"):
             shutil.copy(os.path.join(HERE, f), d)
         open(os.path.join(d, "student.py"), "w", encoding="utf-8").write(code)
         open(os.path.join(d, "spec.json"), "w", encoding="utf-8").write(json.dumps({"tests": tests, **extra}))
@@ -80,6 +80,93 @@ check("output flood is cut", not r[0]["passed"] and r[0]["error"], r)
 spy = 'import os, glob\nfound = [p for p in glob.glob("/tmp/**/spec.json", recursive=True)] + glob.glob("spec.json") + glob.glob("../spec.json")\nprint(len(found))'
 r = grade(spy, [{"kind": "exact", "expected": "0", "hidden": True}])
 check("spec.json is not readable from the student's process", r[0]["passed"], r)
+
+
+# 7. function tests ------------------------------------------------------------------------------
+MOVE = "def move_zeros(nums):\n    return [x for x in nums if x != 0] + [x for x in nums if x == 0]\n"
+HAND = "[0, 1, 0, 3, 12] => [1, 3, 12, 0, 0]\n[] => []\n[0, 0] => [0, 0]\n[5] => [5]\n# comment line\n[1, 2, 3] => [1, 2, 3]"
+fn = lambda **kw: dict({"kind": "function", "fn": "move_zeros", "cases": HAND}, **kw)
+
+r = grade(MOVE, [fn()])
+check("function: correct solution passes handwritten cases", r[0]["passed"] and r[0]["runs"] == 5 and r[0]["runs_passed"] == 5, r)
+
+r = grade("def move_zeros(nums):\n    return sorted(nums, key=lambda x: x == 0)[::-1]\n", [fn()])
+check("function: wrong solution -> shows failing input, expected and got", (not r[0]["passed"]) and "move_zeros([0, 1, 0, 3, 12])" in r[0]["message"] and "انتظار: [1, 3, 12, 0, 0]" in r[0]["message"], r)
+
+r = grade("def move_zeros(nums):\n    print(nums)\n", [fn()])
+check("function: forgot return -> clear hint", "return ننوشتی" in r[0]["message"], r)
+
+r = grade("def move_zeros(nums):\n    nums.sort()\n    return nums\n", [fn(cases="[3, 0, 1] => [1, 3, 0]")])
+check("function: mutating the input is reported (keep_input)", "تغییر داده" in r[0]["message"], r)
+r = grade("def move_zeros(nums):\n    nums.sort()\n    return nums\n", [fn(cases="[3, 0, 1] => [0, 1, 3]", keep_input=False)])
+check("function: keep_input=False allows mutation", r[0]["passed"], r)
+
+# in-place mode: the MUTATED first argument is judged, returning a new list is not enough
+INPLACE = "def move_zeros(nums):\n    nums[:] = [x for x in nums if x != 0] + [x for x in nums if x == 0]\n"
+r = grade(INPLACE, [fn(mode="inplace")])
+check("function: in-place correct", r[0]["passed"], r)
+r = grade(MOVE, [fn(mode="inplace")])
+check("function: in-place but only returned -> hint", (not r[0]["passed"]) and "درجا" in r[0]["message"], r)
+
+# comparison modes
+r = grade("def f(xs):\n    return sorted(xs, reverse=True)\n", [{"kind": "function", "fn": "f", "cases": "[3, 1, 2] => [1, 2, 3]", "compare": "unordered"}])
+check("function: unordered compare ignores order", r[0]["passed"], r)
+r = grade("def f(xs):\n    return sorted(xs, reverse=True)\n", [{"kind": "function", "fn": "f", "cases": "[3, 1, 2] => [1, 2, 3]"}])
+check("function: exact compare cares about order", not r[0]["passed"], r)
+r = grade("def avg(xs):\n    return sum(xs) / len(xs)\n", [{"kind": "function", "fn": "avg", "cases": "[1, 2] => 1.5000001\n[1, 2, 4] => 2.3333333", "compare": "approx"}])
+check("function: approx compare", r[0]["passed"], r)
+r = grade("def f(x):\n    return 3.0\n", [{"kind": "function", "fn": "f", "cases": "1 => 3"}])
+check("function: exact compare is type-strict (3.0 != 3)", not r[0]["passed"], r)
+r = grade("def f(a, b):\n    return {'sum': a + b, 'tags': (a, b)}\n", [{"kind": "function", "fn": "f", "cases": "1, 2 => {'sum': 3, 'tags': (1, 2)}"}])
+check("function: several args, dict/tuple results", r[0]["passed"], r)
+r = grade("def f(s):\n    return s.upper()\n", [{"kind": "function", "fn": "f", "cases": "'a => b' => 'A => B'"}])
+check("function: '=>' inside a string literal is not the separator", r[0]["passed"], r)
+
+# generated cases of varying length + teacher's reference solution
+GEN = "def generate(rng):\n    n = rng.randint(0, 15)\n    return ([rng.choice([0, 0, 1, 2, 3, 9]) for _ in range(n)],)\n"
+SOL = "def solve(nums):\n    return [x for x in nums if x != 0] + [0] * nums.count(0)\n"
+r = grade(MOVE, [fn(cases="", generator=GEN, solution=SOL, gen_count=40)])
+check("function: generated cases (random lengths) pass for a correct solution", r[0]["passed"] and r[0]["runs"] == 40, r)
+SWAP = "def move_zeros(nums):\n    z = [x for x in nums if x == 0]\n    o = [x for x in nums if x != 0]\n    return o + z if len(nums) < 12 else nums\n"
+r = grade(SWAP, [fn(cases="", generator=GEN, solution=SOL, gen_count=40)])
+check("function: generated cases catch a bug that only shows on long lists", (not r[0]["passed"]) and "move_zeros([" in r[0]["message"], r)
+HARD = "def move_zeros(nums):\n    if nums == [0, 1, 0, 3, 12]: return [1, 3, 12, 0, 0]\n    return nums\n"
+r = grade(HARD, [fn(), fn(cases="", generator=GEN, solution=SOL)])
+check("function: hardcoded solution is rejected overall", not (r[0]["passed"] and r[1]["passed"]), r)
+
+# hidden: no inputs/expected values leak, only counts
+r = grade("def move_zeros(nums):\n    return nums\n", [fn(hidden=True, cases="[0, 1] => [1, 0]")])
+check("function: hidden test shows no input/expected", (not r[0]["passed"]) and "[0, 1]" not in r[0]["message"] and "انتظار" not in r[0]["message"] and r[0]["message"].startswith("0 از 1"), r)
+
+# errors, timeouts, main-guard
+r = grade("def move_zeros(nums):\n    return nums[10]\n", [fn(cases="[1] => [1]")])
+check("function: exception shows type and student's line", "IndexError" in r[0]["message"] and "خط 2" in r[0]["message"], r)
+r = grade("def other(x):\n    return x\n", [fn()])
+check("function: missing function name", "تعریف نشده" in (r[0]["error"] or ""), r)
+r = grade("def move_zeros(nums):\n    while True: pass\n", [fn(cases="[1] => [1]\n[2] => [2]")])
+check("function: infinite loop stops quickly and is reported", (not r[0]["passed"]) and "۲ ثانیه" in r[0]["message"], r)
+r = grade("print('side effect')\ndef move_zeros(nums):\n    return nums\nif __name__ == '__main__':\n    raise SystemExit('should not run')\n", [fn(cases="[1] => [1]")])
+check("function: module-level print is fine and the __main__ guard is NOT executed", r[0]["passed"], r)
+r = grade("def move_zeros(nums)\n    return nums\n", [fn(cases="[1] => [1]")])
+check("function: syntax error in student file is reported", "خطا هنگام اجرای فایل" in (r[0]["error"] or ""), r)
+r = grade(MOVE, [fn(cases="[1, 2 => [1]")])
+check("function: broken case syntax is reported to the teacher", "تنظیمات این تست نادرسته" in (r[0]["error"] or ""), r)
+
+# the student's process must never learn the expected answers
+CHEAT = ("import os, glob, ast\n"
+         "def secret(x):\n"
+         "    for p in glob.glob('/tmp/**/*', recursive=True) + glob.glob('*') + glob.glob('../*'):\n"
+         "        try:\n"
+         "            t = open(p, errors='ignore').read()\n"
+         "        except Exception:\n"
+         "            continue\n"
+         "        if os.path.basename(p) in ('student.py', 'fnrunner.py', 'cases.txt', 'results.jsonl'):\n"
+         "            continue\n"
+         "        if '987654321' in t:\n"
+         "            return [987654321]\n"
+         "    return []\n")
+r = grade(CHEAT, [{"kind": "function", "fn": "secret", "cases": "[1] => [987654321]", "hidden": True}])
+check("function: expected answers are not readable from the student's process", not r[0]["passed"], r)
 
 print("\nfailures:", fails)
 sys.exit(1 if fails else 0)

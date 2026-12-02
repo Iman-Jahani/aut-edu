@@ -17,9 +17,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (typeof b.description === "string" || b.description === null) patch.description = b.description;
     if (typeof b.hint === "string" || b.hint === null) patch.hint = b.hint;
     if (Array.isArray(b.test_cases)) {
-      patch.test_cases = b.test_cases.map((t: { input?: unknown; expected?: unknown }) => ({
+      // Public tests only. Keep the optional random-control line (seed / scripted randint…) that a teacher may have set.
+      patch.test_cases = b.test_cases.map((t: { input?: unknown; expected?: unknown; random?: unknown }) => ({
         input: typeof t.input === "string" ? t.input : "",
         expected: typeof t.expected === "string" ? t.expected : "",
+        ...(typeof t.random === "string" && t.random.trim() ? { random: t.random.trim() } : {}),
       }));
     }
     if ("difficulty" in b) {

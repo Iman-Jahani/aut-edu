@@ -43,7 +43,7 @@ export default function SharedExerciseEditModal({
   const save = async () => {
     const t = title.trim();
     if (!t) return toast("عنوان رو وارد کن", "err");
-    const cleanTests = tests.map((tc) => ({ input: tc.input || "", expected: tc.expected || "" })).filter((tc) => tc.expected.trim() !== "");
+    const cleanTests = tests.map((tc) => ({ input: tc.input || "", expected: tc.expected || "", ...(tc.random?.trim() ? { random: tc.random.trim() } : {}) })).filter((tc) => tc.expected.trim() !== "");
     if (cleanTests.length === 0) return toast("حداقل یه تست با خروجی لازمه", "err");
 
     const patch = { title: t, description, hint, test_cases: cleanTests, difficulty, topic: topic.trim() || null };

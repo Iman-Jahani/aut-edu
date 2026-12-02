@@ -16,9 +16,11 @@ const GRADER_MAIN = String.raw`%s`;
 
 const GRADER_RUNNER = String.raw`%s`;
 
+const GRADER_FNRUNNER = String.raw`%s`;
+
 /** One test as understood by the Python grader. */
 export interface GradeTest {
-  kind: "exact" | "checker";
+  kind: "exact" | "checker" | "function";
   input: string;
   expected: string;
   hidden?: boolean;
@@ -26,11 +28,22 @@ export interface GradeTest {
   random?: string;
   checker?: string;
   runs?: number;
+  // ---- function tests ----
+  fn?: string;
+  mode?: "return" | "inplace";
+  compare?: "exact" | "unordered" | "approx";
+  keep_input?: boolean;
+  tol?: number;
+  /** One case per line: "args => expected" (Python literals). */
+  cases?: string;
+  generator?: string;
+  solution?: string;
+  gen_count?: number;
 }
 
 export interface GradeResultRaw {
   id: number;
-  kind: "exact" | "checker";
+  kind: "exact" | "checker" | "function";
   hidden: boolean;
   passed: boolean;
   input: string;
@@ -47,10 +60,11 @@ export function buildGradeFiles(code: string, tests: GradeTest[], opts: { timeou
   return [
     { name: "main.py", content: GRADER_MAIN },
     { name: "runner.py", content: GRADER_RUNNER },
+    { name: "fnrunner.py", content: GRADER_FNRUNNER },
     { name: "student.py", content: code },
     { name: "spec.json", content: JSON.stringify({ tests, timeout: opts.timeout ?? 3, budget: opts.budget ?? 30 }) },
   ];
 }
-''' % (lit("main.py"), lit("runner.py"))
+''' % (lit("main.py"), lit("runner.py"), lit("fnrunner.py"))
 open(OUT, "w", encoding="utf-8").write(ts)
 print("wrote", OUT)

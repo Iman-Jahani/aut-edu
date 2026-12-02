@@ -13,6 +13,7 @@ import SubmissionsModal from "@/components/SubmissionsModal";
 import LibraryPickerModal from "@/components/LibraryPickerModal";
 import ExerciseSetFormModal from "@/components/ExerciseSetFormModal";
 import { getErrorMessage } from "@/lib/errors";
+import { loadPrivateTests } from "@/lib/library";
 import type { Exercise, ExerciseSet, ExerciseSubmission, SharedExercise } from "@/lib/types";
 import { CardGridSkeleton } from "@/components/Skeleton";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -109,18 +110,39 @@ export default function ExercisesModal({
   const addFromLibrary = async (st: ExerciseSet, list: SharedExercise[]) => {
     const hasMeta = list.some((x) => x.difficulty || x.topic);
     const sched = st.opens_at || st.due_at ? { opens_at: st.opens_at, due_at: st.due_at } : {};
-    const rows = list.map((x) => ({
+    // The teacher-only part (hidden tests, checkers, function tests) travels with each exercise.
+    let privs: Awaited<ReturnType<typeof loadPrivateTests>>[];
+    try {
+      privs = await Promise.all(list.map(loadPrivateTests));
+    } catch (e) {
+      return toast("تست‌های مخفیِ بعضی از تمرین‌ها بارگذاری نشد: " + getErrorMessage(e), "err");
+    }
+    const anyPriv = privs.some((p) => p.length);
+    const ids = list.map(() => crypto.randomUUID());
+    const rows = list.map((x, i) => ({
+      id: ids[i],
       class_id: classId,
       set_id: st.id,
       title: x.title,
       description: x.description || "",
       hint: x.hint || "",
       test_cases: x.test_cases || [],
+      ...(anyPriv ? { private_tests: privs[i].length } : {}),
       ...(hasMeta ? { difficulty: x.difficulty ?? null, topic: x.topic || null } : {}),
       ...sched,
     }));
     const { error } = await supabase.from("exercises").insert(rows);
     if (error) return toast("خطا: " + getErrorMessage(error), "err");
+    if (anyPriv) {
+      const { error: gErr } = await supabase
+        .from("exercise_graders")
+        .insert(ids.flatMap((id, i) => (privs[i].length ? [{ exercise_id: id, class_id: classId, tests: privs[i] }] : [])));
+      if (gErr) {
+        // Never leave questions without their hidden tests: undo the insert.
+        await supabase.from("exercises").delete().in("id", ids);
+        return toast("خطا در ذخیره‌ی تست‌های مخفی (چیزی اضافه نشد): " + getErrorMessage(gErr), "err");
+      }
+    }
     toast(`${list.length.toLocaleString("fa-IR")} سؤال به «${st.title}» اضافه شد`, "ok");
     setLibraryOpen(false);
     setLibrarySet(null);

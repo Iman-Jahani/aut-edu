@@ -98,7 +98,7 @@ export default function LibraryAdminPanel() {
                     <TopicBadge value={ex.topic} />
                   </div>
                   <div className="text-muted mt-0.5">
-                    {(ex.test_cases || []).length} تست · {ex.use_count || 0} بار استفاده · {ex.created_by_name || "ناشناس"}
+                    {((ex.test_cases || []).length + (ex.private_tests || 0)).toLocaleString("fa-IR")} تست{ex.private_tests ? ` (${ex.private_tests.toLocaleString("fa-IR")} مخفی)` : ""} · {ex.use_count || 0} بار استفاده · {ex.created_by_name || "ناشناس"}
                   </div>
                 </div>
                 <button onClick={() => setEditing(ex)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold bg-slate-100 hover:bg-slate-200 shrink-0">

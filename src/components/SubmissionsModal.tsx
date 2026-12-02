@@ -32,7 +32,7 @@ export default function SubmissionsModal({
     })();
   }, [exercise.id]);
 
-  const totalTests = exercise.test_cases?.length || 1;
+  const totalTests = (exercise.test_cases?.length || 0) + (exercise.private_tests || 0) || 1;
   const correct = subs.filter((s) => s.status === "correct").length;
   const partial = subs.filter((s) => s.status === "partial").length;
   const wrong = subs.filter((s) => s.status === "wrong" || s.status === "error").length;

@@ -11,7 +11,7 @@ GR = os.path.join(HERE, "..")
 def grade(code, checker_file, runs=20):
     d = tempfile.mkdtemp()
     try:
-        for f in ("main.py", "runner.py"):
+        for f in ("main.py", "runner.py", "fnrunner.py"):
             shutil.copy(os.path.join(GR, f), d)
         open(os.path.join(d, "student.py"), "w", encoding="utf-8").write(code)
         test = {"kind": "checker", "input": "", "expected": "", "runs": runs, "checker": open(os.path.join(HERE, checker_file), encoding="utf-8").read()}

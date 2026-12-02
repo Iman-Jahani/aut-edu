@@ -130,7 +130,7 @@ export interface Comment {
   created_at: string;
 }
 
-export type TestKind = "exact" | "checker";
+export type TestKind = "exact" | "checker" | "function";
 
 export interface TestCase {
   input: string;
@@ -145,6 +145,24 @@ export interface TestCase {
   checker?: string;
   /** Checker tests run this many times with different seeds (1–20). */
   runs?: number;
+  // ---- kind "function": the student writes a function, we call it with argument tuples and compare ----
+  /** Name of the function the student must define. */
+  fn?: string;
+  /** "return": compare the returned value · "inplace": compare the first argument after the call. */
+  mode?: "return" | "inplace";
+  /** "exact" (type-strict) · "unordered" (same elements, any order) · "approx" (numbers within a tolerance). */
+  compare?: "exact" | "unordered" | "approx";
+  /** return-mode: fail if the function modified its arguments (default true). */
+  keep_input?: boolean;
+  tol?: number;
+  /** One case per line: `args => expected`, both as Python literals, e.g. `[3, 0, 1], 2 => [1, 3, 0]`. */
+  cases?: string;
+  /** Python: `def generate(rng): return (args…)` — builds random inputs (any length). Needs `solution`. */
+  generator?: string;
+  /** Python: `def solve(*args)` — the teacher's reference solution used to compute the expected value. */
+  solution?: string;
+  /** How many generated cases (1–100, default 20). */
+  gen_count?: number;
 }
 
 export interface TestResult {
@@ -205,7 +223,10 @@ export interface SharedExercise {
   title: string;
   description: string | null;
   hint: string | null;
+  /** Public tests only. Hidden tests / checkers / function tests live in the teacher-only shared_exercise_graders table. */
   test_cases: TestCase[];
+  /** How many private tests that table holds for this exercise (teachers load them when they pick it). */
+  private_tests?: number | null;
   created_by_name: string | null;
   use_count: number;
   difficulty?: number | null;

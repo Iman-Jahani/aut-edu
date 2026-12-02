@@ -187,12 +187,17 @@ export default function ExerciseSolveModal({
                     <span>تست {i + 1}</span>
                     <span className="flex items-center gap-1">{r.passed ? <CheckCircle2 size={13} /> : <XCircle size={13} />} {r.passed ? "پاس" : "ناموفق"}</span>
                   </div>
-                  {r.hidden || r.kind === "checker" ? (
+                  {r.hidden || r.kind === "checker" || r.kind === "function" ? (
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 text-muted">
-                        <EyeOff size={12} /> {r.kind === "checker" ? `تست شبیه‌سازی (${r.runs_passed ?? 0}/${r.runs ?? 1} اجرا درست)` : "تست مخفی"}
+                        <EyeOff size={12} />{" "}
+                        {r.kind === "checker"
+                          ? `تست شبیه‌سازی (${r.runs_passed ?? 0}/${r.runs ?? 1} اجرا درست)`
+                          : r.kind === "function"
+                          ? `تست تابع${r.hidden ? " (مخفی)" : ""} — ${r.runs_passed ?? 0} از ${r.runs ?? 1} حالت درست`
+                          : "تست مخفی"}
                       </div>
-                      {r.message && <div className="font-bold">{r.message}</div>}
+                      {r.message && <div className={`whitespace-pre-wrap break-words ${r.kind === "function" ? "font-mono text-[11px] leading-5" : "font-bold"}`} dir={r.kind === "function" ? "auto" : undefined}>{r.message}</div>}
                       {r.error && <div className="font-mono whitespace-pre-wrap break-words text-danger" dir="ltr">{r.error}</div>}
                       {!r.passed && r.actual && !r.hidden && (
                         <div className="font-mono whitespace-pre-wrap break-words" dir="ltr">
