@@ -168,5 +168,45 @@ CHEAT = ("import os, glob, ast\n"
 r = grade(CHEAT, [{"kind": "function", "fn": "secret", "cases": "[1] => [987654321]", "hidden": True}])
 check("function: expected answers are not readable from the student's process", not r[0]["passed"], r)
 
+
+# 8. stored (generated) cases + the "generate" operation ---------------------------------------
+def generate(test):
+    d = tempfile.mkdtemp()
+    try:
+        for f in ("main.py", "runner.py", "fnrunner.py"):
+            shutil.copy(os.path.join(HERE, f), d)
+        open(os.path.join(d, "student.py"), "w").write("")
+        open(os.path.join(d, "spec.json"), "w", encoding="utf-8").write(json.dumps({"op": "generate", "tests": [test]}))
+        p = subprocess.run([sys.executable, "main.py"], cwd=d, capture_output=True, text=True, timeout=60)
+        assert p.returncode == 0, p.stderr
+        return json.loads(p.stdout)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+gt = {"kind": "function", "fn": "move_zeros", "mode": "return", "generator": GEN, "solution": SOL, "gen_count": 12, "seed": 5}
+g = generate(gt)
+check("generate: returns one 'args => expected' line per case", g["ok"] and len(g["lines"]) == 12 and all(" => " in l for l in g["lines"]), g)
+g2 = generate(gt)
+check("generate: same seed -> same cases (reproducible)", g == g2)
+check("generate: another seed -> different cases", generate(dict(gt, seed=6))["lines"] != g["lines"])
+check("generate: lengths vary, including empty or short lists", len({l.split(" => ")[0].count(",") for l in g["lines"]}) > 3, g["lines"])
+gi = generate(dict(gt, mode="inplace", solution="def solve(nums):\n    nums.reverse()\n", gen_count=3))
+check("generate: in-place mode stores the mutated list as expected", gi["ok"] and all(eval("[" + l.split(" => ")[0] + "]")[0][::-1] == eval(l.split(" => ")[1]) for l in gi["lines"]), gi)
+bad = generate(dict(gt, solution="def solve(nums):\n    return nums[99]\n"))
+check("generate: a broken solve() gives a teacher-facing error", (not bad["ok"]) and "خطا داد" in bad["error"] and "IndexError" in bad["error"], bad)
+slow = generate(dict(gt, solution="def solve(nums):\n    while True: pass\n"))
+check("generate: an infinite solve() is stopped", (not slow["ok"]) and "طول کشید" in slow["error"], slow)
+
+# stored generated lines are used INSTEAD of re-running generator/solution (frozen cases)
+stored = "\n".join(g["lines"])
+r = grade(MOVE, [{"kind": "function", "fn": "move_zeros", "generated": stored, "generator": "def generate(rng):\n    raise RuntimeError('must not run')", "solution": "def solve(x):\n    raise RuntimeError('must not run')"}])
+check("grading: stored generated cases are used and generator/solution are NOT executed again", r[0]["passed"] and r[0]["runs"] == 12, r)
+r = grade("def move_zeros(nums):\n    return nums\n", [{"kind": "function", "fn": "move_zeros", "generated": stored}])
+check("grading: stored generated cases catch a wrong solution", not r[0]["passed"] and "move_zeros(" in r[0]["message"], r)
+r = grade(MOVE, [{"kind": "function", "fn": "move_zeros", "cases": "[1, 0] => [1, 0]", "generated": stored}])
+check("grading: hand cases + stored cases are both run", r[0]["passed"] and r[0]["runs"] == 13, r)
+r = grade(MOVE, [{"kind": "function", "fn": "move_zeros", "generated": "[1, 0] [1, 0]"}])
+check("grading: bad stored line -> message names the section and uses isolated => marks", "حالت‌های تولیدشده" in (r[0]["error"] or "") and "\u2066" in (r[0]["error"] or ""), r)
+
 print("\nfailures:", fails)
 sys.exit(1 if fails else 0)

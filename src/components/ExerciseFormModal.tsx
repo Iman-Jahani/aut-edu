@@ -7,6 +7,8 @@ import { useToast } from "@/components/ToastProvider";
 import type { Exercise, ExerciseSet, TestCase } from "@/lib/types";
 import { Pencil, FileText, BookOpen, X, CalendarClock, EyeOff, Dices, ListChecks } from "lucide-react";
 import { toLocalInput, fromLocalInput } from "@/lib/schedule";
+import PyCodeEditor from "@/components/PyCodeEditor";
+import { generateCases } from "@/lib/generateCases";
 import RichTextHint from "@/components/RichTextHint";
 import { getErrorMessage } from "@/lib/errors";
 import DifficultyTopicFields from "@/components/DifficultyTopicFields";
@@ -24,8 +26,8 @@ def check_all(ctxs):
     assert len({c.stdout for c in ctxs}) > 1, "خروجی توی همه‌ی اجراها یکسانه؛ مقدار رو ثابت ننویس"
 `;
 
-const FUNCTION_CASES_EXAMPLE = `# هر خط: آرگومان‌ها => خروجی (به‌صورت Python)؛ چند آرگومان با کاما جدا می‌شن
-[0, 1, 0, 3, 12] => [1, 3, 12, 0, 0]
+// Latin-only on purpose: in a right-to-left page, "=>" sitting between Persian words is mirrored and looks like ">=".
+const FUNCTION_CASES_EXAMPLE = `[0, 1, 0, 3, 12] => [1, 3, 12, 0, 0]
 [] => []
 [0, 0] => [0, 0]
 [5] => [5]`;
@@ -39,6 +41,14 @@ const FUNCTION_GENERATOR_EXAMPLE = `def generate(rng):
 const FUNCTION_SOLUTION_EXAMPLE = `def solve(nums):
     return [x for x in nums if x != 0] + [0] * nums.count(0)
 `;
+
+/** Small deterministic fingerprint: tells whether the stored generated cases still match generator + solution + settings. */
+function genSig(tc: TestCase): string {
+  const src = [tc.mode || "return", tc.gen_count ?? 20, (tc.generator || "").trim(), (tc.solution || "").trim()].join("\u0000");
+  let h = 5381;
+  for (let i = 0; i < src.length; i++) h = ((h << 5) + h + src.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
 
 /** Everything except a plain, visible exact test lives in the teacher-only table. */
 const isPrivateTest = (tc: TestCase) => tc.kind === "checker" || tc.kind === "function" || !!tc.hidden;
@@ -85,6 +95,7 @@ export default function ExerciseFormModal({
   const [opensAt, setOpensAt] = useState(toLocalInput(exercise?.opens_at));
   const [dueAt, setDueAt] = useState(toLocalInput(exercise?.due_at));
   const [saving, setSaving] = useState(false);
+  const [generatingIdx, setGeneratingIdx] = useState<number | null>(null);
   // Questions of a series follow the series' schedule, so the schedule fields are hidden for them.
   const inSet = !!(set || exercise?.set_id);
   const descRef = useRef<HTMLTextAreaElement>(null);
@@ -121,6 +132,21 @@ export default function ExerciseFormModal({
   const removeTest = (i: number) => setTests((prev) => prev.filter((_, idx) => idx !== i));
   const addTest = () => setTests((prev) => [...prev, { input: "", expected: "", kind: "exact" }]);
 
+  const regenerate = async (i: number) => {
+    const tc = tests[i];
+    if (!/def\s+generate\s*\(/.test(tc.generator || "") || !/def\s+solve\s*\(/.test(tc.solution || "")) return toast("اول def generate(rng) و def solve(*args) رو بنویس", "err");
+    setGeneratingIdx(i);
+    try {
+      const lines = await generateCases({ generator: tc.generator || "", solution: tc.solution || "", mode: tc.mode === "inplace" ? "inplace" : "return", count: tc.gen_count || 20, seed: Math.floor(Math.random() * 100000) });
+      updateTest(i, { generated: lines.join("\n"), gen_sig: genSig(tc) });
+      toast(`${lines.length.toLocaleString("fa-IR")} حالت ساخته شد (با ذخیره‌ی تمرین ذخیره می‌شن)`, "ok");
+    } catch (e) {
+      toast(getErrorMessage(e), "err");
+    } finally {
+      setGeneratingIdx(null);
+    }
+  };
+
   const save = async () => {
     const t = title.trim();
     if (!t) return toast("عنوان رو وارد کن", "err");
@@ -138,9 +164,27 @@ export default function ExerciseFormModal({
       tc.kind === "checker"
         ? !!(tc.checker || "").trim()
         : tc.kind === "function"
-        ? !!(tc.fn || "").trim() && (hasCases(tc) || !!(tc.generator || "").trim())
+        ? !!(tc.fn || "").trim() && (hasCases(tc) || !!(tc.generator || "").trim() || !!(tc.generated || "").trim())
         : (tc.expected || "").trim() !== "";
-    const usable = tests.filter(isUsable);
+    // Function tests with generate()/solve(): make sure their cases exist, are up to date, and are stored with the test
+    // (so the teacher can read them and grading is reproducible). This also catches mistakes in generate/solve right now.
+    let working = tests;
+    const stale = tests.map((tc, i) => ({ tc, i })).filter(({ tc }) => tc.kind === "function" && (tc.generator || "").trim() && (!(tc.generated || "").trim() || tc.gen_sig !== genSig(tc)));
+    if (stale.length) {
+      setSaving(true);
+      try {
+        for (const { tc, i } of stale) {
+          const lines = await generateCases({ generator: tc.generator || "", solution: tc.solution || "", mode: tc.mode === "inplace" ? "inplace" : "return", count: tc.gen_count || 20, seed: 1 });
+          working = working.map((x, idx) => (idx === i ? { ...x, generated: lines.join("\n"), gen_sig: genSig(tc) } : x));
+        }
+        setTests(working);
+      } catch (e) {
+        setSaving(false);
+        return toast("تولید حالت‌ها ناموفق بود: " + getErrorMessage(e), "err");
+      }
+      setSaving(false);
+    }
+    const usable = working.filter(isUsable);
     if (usable.length === 0) return toast("حداقل یه تست با خروجی (یا چک‌کننده) لازمه", "err");
     // Public tests keep the old shape in exercises.test_cases (students and the library see these);
     // hidden tests and checkers go to exercise_graders (teacher-only, read by the grading server).
@@ -158,6 +202,7 @@ export default function ExerciseFormModal({
             ...(tc.hidden ? { hidden: true } : {}),
             ...((tc.cases || "").trim() ? { cases: tc.cases!.trim() } : {}),
             ...((tc.generator || "").trim() ? { generator: tc.generator!.trim(), solution: (tc.solution || "").trim(), gen_count: Math.max(1, Math.min(100, Number(tc.gen_count) || 20)) } : {}),
+            ...((tc.generated || "").trim() ? { generated: tc.generated!.trim(), ...(tc.gen_sig ? { gen_sig: tc.gen_sig } : {}) } : {}),
           }
         : tc.kind === "checker"
         ? { kind: "checker", input: tc.input || "", expected: "", checker: tc.checker || "", runs: Math.max(1, Math.min(20, Number(tc.runs) || 5)), ...(tc.random?.trim() ? { random: tc.random.trim() } : {}) }
@@ -425,7 +470,7 @@ export default function ExerciseFormModal({
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-[11px] text-muted">
-                          حالت‌ها — هر خط: <code dir="ltr">آرگومان‌ها =&gt; خروجی</code>
+                          حالت‌ها — هر خط: <code dir="ltr">args =&gt; expected</code>
                         </label>
                         <button type="button" onClick={() => updateTest(i, { cases: FUNCTION_CASES_EXAMPLE })} className="text-[11px] font-bold text-primary">
                           درج نمونه
@@ -461,16 +506,53 @@ export default function ExerciseFormModal({
                           <label className="text-muted block mb-1">
                             <code dir="ltr">generate(rng)</code> — ورودی تصادفی می‌سازه و تاپل آرگومان‌ها رو برمی‌گردونه
                           </label>
-                          <textarea value={tc.generator || ""} onChange={(e) => updateTest(i, { generator: e.target.value })} rows={5} spellCheck={false} placeholder={"def generate(rng):\n    ..."} className="w-full border border-line rounded-lg px-2 py-1.5 text-xs font-mono outline-none focus:border-primary resize-y" dir="ltr" />
+                          <PyCodeEditor value={tc.generator || ""} onChange={(v) => updateTest(i, { generator: v })} placeholder={"def generate(rng):\n    ..."} minHeight="120px" />
                         </div>
                         <div>
                           <label className="text-muted block mb-1">
                             <code dir="ltr">solve(*args)</code> — راه‌حل خودت؛ جواب درست از روی همین حساب می‌شه
                           </label>
-                          <textarea value={tc.solution || ""} onChange={(e) => updateTest(i, { solution: e.target.value })} rows={4} spellCheck={false} placeholder={"def solve(nums):\n    ..."} className="w-full border border-line rounded-lg px-2 py-1.5 text-xs font-mono outline-none focus:border-primary resize-y" dir="ltr" />
+                          <PyCodeEditor value={tc.solution || ""} onChange={(v) => updateTest(i, { solution: v })} placeholder={"def solve(nums):\n    ..."} minHeight="100px" />
                         </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => regenerate(i)}
+                            disabled={generatingIdx === i}
+                            className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-gradient-to-br from-primary to-primary2 disabled:opacity-50"
+                          >
+                            {generatingIdx === i ? "در حال تولید…" : (tc.generated || "").trim() ? "تولید دوباره (حالت‌های جدید)" : "تولید و نمایش حالت‌ها"}
+                          </button>
+                          {(tc.generated || "").trim() && (
+                            <span className="text-muted">{(tc.generated || "").split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).length.toLocaleString("fa-IR")} حالت ذخیره‌شده</span>
+                          )}
+                          {(tc.generated || "").trim() && (tc.generator || "").trim() && tc.gen_sig !== genSig(tc) && (
+                            <span className="font-bold text-amber-700">کد یا تنظیمات عوض شده؛ موقع ذخیره، حالت‌ها دوباره ساخته می‌شن.</span>
+                          )}
+                        </div>
+
+                        {(tc.generated || "").trim() && (
+                          <div>
+                            <label className="text-muted block mb-1">
+                              حالت‌های تولیدشده (<code dir="ltr">args =&gt; expected</code>) — فقط تو می‌بینی؛ می‌تونی ویرایش کنی یا خط حذف کنی
+                            </label>
+                            <textarea
+                              value={tc.generated || ""}
+                              onChange={(e) => updateTest(i, { generated: e.target.value })}
+                              rows={Math.min(14, Math.max(4, (tc.generated || "").split("\n").length + 1))}
+                              spellCheck={false}
+                              wrap="off"
+                              className="w-full border border-line rounded-lg px-2 py-1.5 text-xs font-mono outline-none focus:border-primary resize-y overflow-x-auto"
+                              dir="ltr"
+                            />
+                          </div>
+                        )}
                         <p className="text-muted leading-5">
-                          seed ثابته، پس برای یک کد همیشه همون حالت‌ها اجرا می‌شن. این بخش هیچ‌وقت به دانشجو یا کتابخانه نمی‌رسه. اگه حالت دستی و تولیدی هر دو باشن، هر دو اجرا می‌شن و تست فقط وقتی پاسه که همه‌ی حالت‌ها درست باشن. برای نمره‌ی جزئی، چند تست جدا بساز.
+                          حالت‌ها هم‌زمان با ذخیره‌ی تمرین ساخته و همراه تست ذخیره می‌شن، پس موقع تصحیح همین فهرست ثابت استفاده می‌شه (generate و solve دوباره اجرا نمی‌شن)
+                          و برای همه‌ی دانشجوها یکسانه. اگه خواستی فهرست رو عوض کنی، دکمه‌ی «تولید دوباره» رو بزن. این بخش‌ها فقط برای معلم‌ها دیده می‌شه،
+                          نه دانشجوها. اگه حالت دستی و تولیدی هر دو باشن، هر دو اجرا می‌شن و تست فقط وقتی پاسه که همه‌ی حالت‌ها درست باشن.
+                          برای نمره‌ی جزئی، چند تست جدا بساز.
                         </p>
                       </div>
                     </details>
@@ -499,18 +581,10 @@ export default function ExerciseFormModal({
                           درج نمونه
                         </button>
                       </div>
-                      <textarea
-                        value={tc.checker || ""}
-                        onChange={(e) => updateTest(i, { checker: e.target.value })}
-                        rows={7}
-                        spellCheck={false}
-                        placeholder={"def check(ctx):\n    ..."}
-                        className="w-full border border-line rounded-lg px-2 py-1.5 text-xs font-mono outline-none focus:border-primary resize-y"
-                        dir="ltr"
-                      />
+                      <PyCodeEditor value={tc.checker || ""} onChange={(v) => updateTest(i, { checker: v })} placeholder={"def check(ctx):\n    ..."} minHeight="150px" />
                       <p className="text-[11px] text-muted mt-1 leading-5">
                         <code dir="ltr">ctx.stdout</code> · <code dir="ltr">ctx.lines</code> · <code dir="ltr">ctx.numbers()</code> · <code dir="ltr">ctx.calls_of("randint")</code> · <code dir="ltr">ctx.results_of("randint")</code>. برای رد کردن
-                        <code dir="ltr"> assert cond, "پیام"</code> یا <code dir="ltr">return False</code>. اختیاری: <code dir="ltr">check_all(ctxs)</code> برای بررسی همه‌ی اجراها با هم
+                        <code dir="ltr"> assert cond, "message"</code> یا <code dir="ltr">return False</code>. اختیاری: <code dir="ltr">check_all(ctxs)</code> برای بررسی همه‌ی اجراها با هم
                         (مثلاً «خروجی همیشه یکسان نباشه» یا میانگین نزدیک مقدار درست باشه). با دکمه‌ی «امتحان» روی تمرین، با کد راه‌حل خودت تستش کن.
                       </p>
                     </div>

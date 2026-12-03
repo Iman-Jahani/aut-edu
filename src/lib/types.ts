@@ -163,6 +163,13 @@ export interface TestCase {
   solution?: string;
   /** How many generated cases (1–100, default 20). */
   gen_count?: number;
+  /**
+   * The cases produced from generator + solution, stored as "args => expected" lines so the teacher can see (and edit) them and
+   * grading is reproducible. Used instead of re-running generator/solution at grading time.
+   */
+  generated?: string;
+  /** Fingerprint of mode + count + generator + solution at the time `generated` was made (detects a stale list). */
+  gen_sig?: string;
 }
 
 export interface TestResult {

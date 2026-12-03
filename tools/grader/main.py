@@ -179,7 +179,7 @@ def split_arrow(line):
         elif line.startswith("=>", i):
             return line[:i], line[i + 2:]
         i += 1
-    raise ValueError("علامت => پیدا نشد (قالب: ورودی‌ها => خروجی)")
+    raise ValueError("علامت \u2066=>\u2069 پیدا نشد (قالب هر خط: \u2066args => expected\u2069)")
 
 
 def parse_args(text):
@@ -215,17 +215,20 @@ def build_cases(t, mode):
     """-> list of (args_tuple, expected_value, origin); raises ValueError with a teacher-facing message."""
     import random as _random
     cases = []
-    for n, raw in enumerate((t.get("cases") or "").splitlines(), 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        try:
-            a, e = split_arrow(line)
-            cases.append((parse_args(a), lit(e), "hand"))
-        except Exception as ex:
-            raise ValueError("خط %d از «حالت‌ها»: %s" % (n, ex))
+    # Handwritten lines and the stored (already generated) lines use the same "args => expected" format.
+    for label, origin, text in (("حالت‌ها", "hand", t.get("cases")), ("حالت‌های تولیدشده", "gen", t.get("generated"))):
+        for n, raw in enumerate((text or "").splitlines(), 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                a, e = split_arrow(line)
+                cases.append((parse_args(a), lit(e), origin))
+            except Exception as ex:
+                raise ValueError("خط %d از «%s»: %s" % (n, label, ex))
     gen_src, sol_src = (t.get("generator") or "").strip(), (t.get("solution") or "").strip()
-    if gen_src or sol_src:
+    # Stored generated cases win: they are frozen, visible to the teacher, and need no solve() at grading time.
+    if (gen_src or sol_src) and not (t.get("generated") or "").strip():
         if not (gen_src and sol_src):
             raise ValueError("برای تولید خودکار هم generate(rng) و هم solve(*args) لازمه")
         try:
@@ -251,7 +254,7 @@ def build_cases(t, mode):
                 raise ValueError("generate/solve برای حالت %d خطا داد: %s: %s" % (k + 1, type(ex).__name__, ex))
             cases.append((args, exp, "gen"))
     if not cases:
-        raise ValueError("هیچ حالتی تعریف نشده (نه خط «ورودی => خروجی» و نه generator)")
+        raise ValueError("هیچ حالتی تعریف نشده (نه خطی به شکل \u2066args => expected\u2069 و نه generator)")
     if len(cases) > 200:
         raise ValueError("تعداد حالت‌ها بیش از ۲۰۰ است")
     return cases
@@ -460,6 +463,17 @@ def grade_test(i, t):
     base["actual"] = clip(ctxs[-1].stdout)
     return base
 
+
+if SPEC.get("op") == "generate":
+    # Used by the exercise form ("تولید حالت‌ها"): run generate(rng) + solve(*args) and return the cases as text lines.
+    t = dict(SPEC["tests"][0], cases="", generated="")
+    try:
+        built = build_cases(t, "inplace" if t.get("mode") == "inplace" else "return")
+        lines = ["%s => %r" % (", ".join(repr(a) for a in args), exp) for args, exp, _ in built]
+        sys.stdout.write(json.dumps({"ok": True, "lines": lines}, ensure_ascii=False))
+    except Exception as e:
+        sys.stdout.write(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+    sys.exit(0)
 
 results = []
 for idx, test in enumerate(SPEC["tests"]):

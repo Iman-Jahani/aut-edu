@@ -55,6 +55,7 @@ function toGradeTest(t: TestCase, hidden: boolean): GradeTest {
           generator: t.generator ? String(t.generator) : undefined,
           solution: t.solution ? String(t.solution) : undefined,
           gen_count: t.gen_count ? Math.max(1, Math.min(100, Number(t.gen_count) || 20)) : undefined,
+          generated: t.generated ? String(t.generated) : undefined,
         }
       : {}),
   };

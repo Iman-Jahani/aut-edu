@@ -39,6 +39,8 @@ export interface GradeTest {
   generator?: string;
   solution?: string;
   gen_count?: number;
+  /** Stored, already generated cases ("args => expected" lines). When present they are used instead of running generator/solution. */
+  generated?: string;
 }
 
 export interface GradeResultRaw {
@@ -53,6 +55,17 @@ export interface GradeResultRaw {
   message: string;
   runs: number;
   runs_passed: number;
+}
+
+/** Runs generate(rng) + solve(*args) once and prints the cases as "args => expected" lines (or an error) — no student code involved. */
+export function buildGenerateFiles(t: { generator: string; solution: string; mode?: "return" | "inplace"; gen_count?: number; seed?: number }): RunnerFile[] {
+  return [
+    { name: "main.py", content: GRADER_MAIN },
+    { name: "runner.py", content: GRADER_RUNNER },
+    { name: "fnrunner.py", content: GRADER_FNRUNNER },
+    { name: "student.py", content: "" },
+    { name: "spec.json", content: JSON.stringify({ op: "generate", tests: [{ kind: "function", fn: "f", ...t }], budget: 25 }) },
+  ];
 }
 
 /** spec.json is deleted by main.py before any student code runs, so hidden tests/checkers can't be read by it. */
