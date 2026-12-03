@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Code2, LayoutDashboard, LogOut, Shield, Sprout, UserRound } from "lucide-react";
+import { BookOpen, ChevronDown, Code2, LayoutDashboard, LogOut, Shield, Sprout, UserRound } from "lucide-react";
 import { GardenCharacter, getGardenCharacter, isGardenHidden, setGardenCharacter, setGardenHidden } from "@/lib/garden";
 import { useAuth } from "@/context/AuthContext";
 import ProfileModal from "@/components/ProfileModal";
@@ -103,6 +103,11 @@ export default function UserMenu() {
             <Link href="/playground" className={item} onClick={() => setOpen(false)}>
               <Code2 size={16} className="text-muted" /> پلی‌گراند
             </Link>
+            {role && role !== "student" && (
+              <Link href="/guide/exercises" className={item} onClick={() => setOpen(false)}>
+                <BookOpen size={16} className="text-muted" /> راهنمای ساخت تمرین
+              </Link>
+            )}
             {role === "admin" && (
               <>
             <button

@@ -273,7 +273,10 @@ export default function ExercisesModal({
           <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
             <span className="text-sm text-muted">{sets.length ? `${sets.length.toLocaleString("fa-IR")} سری · ` : ""}{exercises.length.toLocaleString("fa-IR")} سؤال</span>
             {teacherMode && (
-              <div className="flex gap-2 flex-wrap">
+              <div className="flex gap-2 flex-wrap items-center">
+                <a href="/guide/exercises" target="_blank" rel="noopener noreferrer" className="text-[11px] font-bold text-primary hover:underline px-1">
+                  راهنمای ساخت تمرین ↗
+                </a>
                 <button
                   onClick={() => setSetForm("new")}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-primary/40 text-primary bg-primary/5"

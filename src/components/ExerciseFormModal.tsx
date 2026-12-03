@@ -270,6 +270,9 @@ export default function ExerciseFormModal({
             {exercise ? <Pencil size={17} /> : <FileText size={17} />}
             {exercise ? "ویرایش تمرین" : set ? `سؤال جدید · ${set.title}` : "تمرین جدید"}
           </h2>
+          <a href="/guide/exercises" target="_blank" rel="noopener noreferrer" className="mr-auto ml-3 text-[11px] font-bold text-primary hover:underline">
+            راهنمای ساخت تمرین ↗
+          </a>
           <button onClick={onClose} className="text-muted hover:text-ink">
             <X size={17} />
           </button>
